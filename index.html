@@ -1,0 +1,155 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Loco Pilot: speed, distance, time</title>
+<meta name="claude:search" content="A train driving game for practising speed = distance / time. You work out the missing value, type it in, and watch the train run to see if it stops at the station.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Semi+Condensed:wght@500;700&display=swap" rel="stylesheet">
+<style>
+:root{box-sizing:border-box;--bg:#e9edf0;--ink:#17212b;--box:#fff;--line:#c3ccd4;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);color-scheme:light}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#111a23;--ink:#eef3f7;--box:#1c2833;--line:#3a4a59;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#111a23;--ink:#eef3f7;--box:#1c2833;--line:#3a4a59;color-scheme:dark}
+*{box-sizing:inherit;margin:0}
+body{background:var(--bg);color:var(--ink);font:500 17px 'Barlow Semi Condensed',system-ui,sans-serif}
+main{max-width:760px;margin:auto;padding:12px}
+h1{font-size:1.5rem}
+header{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px}
+canvas{display:block;width:100%;height:300px;border-radius:10px}
+.dash{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;margin:8px 0;background:#1a2027;padding:8px;border-radius:10px;color:#ffc547;text-align:center}
+.dash b{display:block;font-size:1.6rem;font-variant-numeric:tabular-nums}
+.dash span{color:#aeb9c4;font-size:.85rem}
+.card{background:var(--box);border:1px solid var(--line);border-radius:10px;padding:14px}
+.row{display:flex;gap:8px;margin-top:10px;flex-wrap:wrap}
+input{flex:1;min-width:110px;font-weight:700;font-size:1.3rem;font-family:inherit;padding:8px 12px;border:2px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink)}
+button{font:700 1.05rem 'Barlow Semi Condensed',system-ui,sans-serif;border:0;border-radius:8px;padding:10px 18px;background:#b3261e;color:#fff;cursor:pointer}
+button.alt{background:transparent;color:var(--ink);border:1px solid var(--line)}
+button:disabled{opacity:.5}
+#msg{margin-top:10px;min-height:1.4em;line-height:1.4}
+</style>
+</head>
+<body>
+<main>
+<header><h1>Loco Pilot</h1><div>Stations <b id="stn">0</b>/25 · Score <b id="score">0</b> · Mistakes <b id="miss">0</b>/3 <button class="alt" id="snd">Sound on</button></div></header>
+<canvas id="c" aria-label="Train running towards a station"></canvas>
+<div class="dash">
+<div><b id="vS">0</b><span>speed now, km/h</span></div>
+<div><b id="vD">0.0</b><span>distance, km</span></div>
+<div><b id="vT">0:00</b><span>time, h:min</span></div>
+</div>
+<div class="card">
+<p id="q"></p>
+<div class="row"><input id="ans" type="number" inputmode="decimal" step="any" min="0"><button id="go">Start train</button></div>
+<div class="row"><button class="alt" id="hint">Show formula</button><button class="alt" id="next" hidden>Play again</button></div>
+<p id="msg" role="status"></p>
+</div>
+</main>
+<script>
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d');
+let W=0,H=300,q,score=0,level=0,run=null,covered=0,flag=0,sound=true,ac,cheer=-1e9,mistakes=0;
+const pick=a=>a[Math.random()*a.length|0];
+const names=['Rampur','Lakshmipet','Kondapur','Shantinagar','Devgarh','Palm Valley'];
+function hm(t){const m=Math.round(t*60);return (m/60|0)+':'+String(m%60).padStart(2,'0')}
+function words(t){const m=Math.round(t*60),h=m/60|0,r=m%60;return [h?h+(h>1?' hours':' hour'):'',r?r+' minutes':''].join(' ').trim()}
+function newTrip(){
+  const tier=Math.min(4,level/5|0),s=pick([[20,30,40],[40,50,60],[60,80,90],[100,120,130],[140,160,180]][tier]),t=pick([[1,2],[1,2,3],[0.5,1.5,2.5],[1.5,2.5,3.5],[1.25,1.75,2.25,2.75]][tier]),d=s*t,type=pick(['s','d','t']),name=pick(names);
+  q={s,t,d,type,name};run=null;cheer=-1e9;covered=0;flag=type==='d'?0:d;
+  const time=level<3?words(t):words(t)+(t%1?' (type time in hours, like 1.5)':'');
+  $('q').textContent=type==='s'?`${name} station is ${d} km away. You must reach in ${words(t)}. What average speed do you need, in km/h?`
+   :type==='t'?`${name} station is ${d} km away and your train’s average speed is ${s} km/h. How many hours will it take?${t%1?' (Decimals allowed, like 1.5.)':''}`
+   :`Your train averages ${s} km/h for ${time.split(' (')[0]}. How many km will it cover? Put the station board there.`;
+  const story=[`You are the loco pilot of today’s express train to ${name}.`,`The passengers have taken their seats and the guard is checking the last coach.`,`Many of them are students travelling to ${name} for an exam, so your calculation must be correct.`,`The station master has cleared the line and asked you to plan the journey carefully before leaving.`,`The route passes green fields, low hills and several small villages, but the train will not halt anywhere in between.`,`Ignore the short time spent speeding up and braking, and work with the average figures for the whole journey.`];
+  $('q').textContent=story.slice(0,tier+2).join(' ')+' '+$('q').textContent;
+  $('ans').value='';$('ans').placeholder=type==='s'?'Speed (km/h)':type==='t'?'Time (hours)':'Distance (km)';
+  $('go').disabled=false;$('msg').textContent=`Level ${tier+1} of 5`;
+  dash(0,0,0);
+}
+function dash(s,d,t){$('vS').textContent=Math.round(s);$('vD').textContent=d.toFixed(1);$('vT').textContent=hm(t)}
+function start(){
+  const a=parseFloat($('ans').value);
+  const lim={s:400,t:12,d:1200}[q.type];
+  if(!(a>0&&a<=lim)){$('msg').textContent=`Enter a number between 0 and ${lim}.`;return}
+  let s=q.s,t=q.t;
+  if(q.type==='s')s=a; if(q.type==='t')t=a; if(q.type==='d')flag=a;
+  const dist=s*t;
+  run={s,t,dist,a,start:performance.now()+3000,dur:Math.min(12000,Math.max(4000,8000*dist/q.d)),clack:0,braking:false};
+  $('go').disabled=true;$('msg').textContent='Passengers boarding…';tone(2100,.5,'sine',.08);
+}
+function finish(){
+  const {s,t,dist,a}=run,ans={s:q.s,t:q.t,d:q.d}[q.type],ok=Math.abs(a-ans)<0.011;
+  run=null;dash(0,dist,t);
+  const work=q.type==='s'?`Speed = ${q.d} ÷ ${q.t} = ${q.s} km/h`:q.type==='t'?`Time = ${q.d} ÷ ${q.s} = ${q.t} hours`:`Distance = ${q.s} × ${q.t} = ${q.d} km`;
+  if(ok){cheer=performance.now();clap();score+=10;level++;$('score').textContent=score;$('msg').textContent=`Perfect stop at ${q.name}! ${work}. +10 points. Next question coming…`;$('stn').textContent=level;
+    if(level>=25){$('msg').textContent=`🏆 25 stations reached! You are perfect at the distance formula and the speed concept. Final score: ${score}.`;$('next').hidden=false}else setTimeout(newTrip,6500);return}
+  mistakes++;$('miss').textContent=mistakes;
+  const over=mistakes>=3;
+  const gap=Math.abs(dist-flag).toFixed(1);
+  $('msg').textContent=`${dist<flag?'Stopped '+gap+' km before':'Overshot by '+gap+' km past'} the station board. ${work}. ${over?'3 mistakes, the train has stopped. Final score: '+score+'.':'Next question coming…'}`;
+  if(over)$('next').hidden=false;else setTimeout(newTrip,6500);
+}
+function tone(f,dur,type,vol){if(!sound)return;try{ac=ac||new AudioContext();const o=ac.createOscillator(),v=ac.createGain();o.type=type;o.frequency.value=f;v.gain.setValueAtTime(vol,ac.currentTime);v.gain.exponentialRampToValueAtTime(.001,ac.currentTime+dur);o.connect(v).connect(ac.destination);o.start();o.stop(ac.currentTime+dur)}catch(e){}}
+function horn(){tone(277,1,'sawtooth',.08);tone(349,1,'sawtooth',.08)}
+function clap(){if(!sound)return;try{const b=ac.createBuffer(1,ac.sampleRate*3,ac.sampleRate),d=b.getChannelData(0);for(let n=0;n<160;n++){const s=Math.random()*(d.length-1500)|0;for(let i=0;i<1500;i++)d[s+i]+=(Math.random()*2-1)*Math.exp(-i/250)*.15}const o=ac.createBufferSource();o.buffer=b;o.connect(ac.destination);o.start()}catch(e){}}
+const cols=['#c2571a','#2d6a4f','#5a4a8a','#c0396b','#1d6fa5'];
+function person(x,y,c,up){box(x,y,10,20,c,3);box(x+1,y-9,8,9,'#8d5a3b',4);box(x+1,y+20,3,9,'#222');box(x+6,y+20,3,9,'#222');if(up){box(x-3,y-9,3,13,c);box(x+10,y-9,3,13,c)}}
+function box(x,y,w,h,c,r=0){g.fillStyle=c;g.beginPath();g.roundRect?g.roundRect(x,y,w,h,r):g.rect(x,y,w,h);g.fill()}
+function wheel(x,y,a){g.fillStyle='#15181b';g.beginPath();g.arc(x,y,11,0,7);g.fill();g.strokeStyle='#9aa4ad';g.lineWidth=2;g.beginPath();g.arc(x,y,7,0,7);for(let i=0;i<3;i++){const b=a+i*2.09;g.moveTo(x,y);g.lineTo(x+7*Math.cos(b),y+7*Math.sin(b))}g.stroke()}
+function hills(off,base,amp,c){g.fillStyle=c;g.beginPath();g.moveTo(0,H);for(let x=0;x<=W+10;x+=10){const u=x+off;g.lineTo(x,base-amp*(Math.sin(u/90)+.5*Math.sin(u/37)))}g.lineTo(W,H);g.fill()}
+function draw(px){
+  const sky=g.createLinearGradient(0,0,0,220);sky.addColorStop(0,'#5d9fd6');sky.addColorStop(1,'#dcebf2');box(0,0,W,H,sky);
+  hills(px*.1,170,22,'#8fa9b5');hills(px*.3,205,14,'#6f9460');
+  box(0,215,W,85,'#8a9a4e');
+  for(let x=-(px*.7%180);x<W;x+=180){box(x,75,5,165,'#59636b');box(x,82,60,3,'#59636b')}
+  g.strokeStyle='#333';g.lineWidth=1;g.beginPath();g.moveTo(0,105);g.lineTo(W,105);g.stroke();
+  box(0,240,W,34,'#7d746b');
+  for(let x=-(px%24);x<W;x+=24)box(x,248,11,20,'#4a3628');
+  box(0,249,W,4,'#cfd5da');box(0,262,W,4,'#aab2b9');
+  const k=Math.min(1,(W-40)/400),front=Math.max(W*.6,330*k);
+  // station board at its true position along the line
+  if(flag){const x=front+(flag/q.d)*2400-px;
+    if(x<W+320){box(x-260,150,190,8,'#7a2e25',3);for(let i=0;i<4;i++)box(x-250+i*55,158,5,68,'#4b545c');
+      for(let i=0;i<6;i++){const m=x-235+i*31;box(m,200,9,24,['#c2571a','#2d6a4f','#5a4a8a'][i%3],3);box(m+1,190,7,8,'#8d5a3b',4)}
+      box(x-270,222,360,20,'#b8b2a7');box(x-270,222,360,4,'#f2c200');
+      box(x+68,130,5,92,'#333');box(x+61,110,19,34,'#111',5);box(x+66,115,9,9,run?'#2ecc40':'#e53935',5);box(x-2,120,4,105,'#333');box(x-62,120,124,42,'#ffd21f',3);g.fillStyle='#111';g.textAlign='center';g.font='700 17px "Barlow Semi Condensed",sans-serif';g.fillText(q.name,x,138);g.fillText(+flag.toFixed(1)+' km',x,156);box(x-1,162,2,90,'#d11')}}
+  g.save();g.translate(front,252);g.scale(k,k);
+  const a=px/11;
+  for(let i=0;i<2;i++){const x=-270-i*140;
+    box(x,-70,134,56,'#1f5f99',5);box(x,-74,134,8,'#aeb8c0',4);box(x,-30,134,5,'#e8e2cf');
+    for(let j=0;j<5;j++)box(x+9+j*25,-58,17,19,'#cfe8f5',3);
+    box(x+8,-14,118,6,'#222');box(x+134,-45,6,24,'#222');
+    [18,42,92,116].forEach(o=>wheel(x+o,-4,a))}
+  g.fillStyle='#b3261e';g.beginPath();g.moveTo(-130,-84);g.lineTo(-24,-84);g.quadraticCurveTo(0,-80,0,-42);g.lineTo(0,-14);g.lineTo(-130,-14);g.fill();
+  box(-130,-34,130,7,'#f2e9d0');box(-124,-90,112,8,'#666f77',3);
+  box(-34,-74,24,22,'#1b2b3a',4);for(let i=0;i<5;i++)box(-118+i*15,-70,9,28,'#7d1a15',2);
+  box(-6,-30,7,8,'#ffe98a',3);box(-128,-14,124,7,'#222');
+  g.strokeStyle='#222';g.lineWidth=3;g.beginPath();g.moveTo(-90,-90);g.lineTo(-68,-115*1);g.lineTo(-84,-147);g.moveTo(-100,-147);g.lineTo(-68,-147);g.stroke();
+  [-112,-88,-44,-20].forEach(o=>wheel(o,-4,a));
+  g.restore();
+  const now=performance.now(),wait=run?run.start-now:0;
+  if(wait>0){const p=1-wait/3000;for(let i=0;i<8;i++){const m=Math.max(0,Math.min(1,p*1.9-i*.12));if(m<1)person(front-(40+i*36)*k,266-44*m,cols[i%5])}}
+  const gx=front+22-px;
+  if(gx>-40){person(gx,252,'#f4f4f4');box(gx+2,240,8,4,'#111');if(run){const w=Math.sin(now/120)*8;box(gx+13,228,2,34,'#333');box(gx+15,228+w/3,22,14,'#17a34a')}}
+  const e=now-cheer;
+  if(e<6000){const x=front+(flag/q.d)*2400-px;for(let i=0;i<9;i++)person(x-150+i*33,256-Math.abs(Math.sin(e/160+i))*14,cols[i%5],true);
+    for(let i=0;i<90;i++)box((i*97)%W,(e*(.07+(i%5)*.02)+i*53)%H,5,8,cols[i%5])}
+}
+function loop(now){
+  if(run){const u=Math.max(0,Math.min(1,(now-run.start)/run.dur)),r=.18,v=1/(1-r);
+    const p=u<r?v*u*u/(2*r):u<1-r?v*(u-r/2):1-v*(1-u)*(1-u)/(2*r);
+    const f=u<r?u/r:u>1-r?(1-u)/r:1;
+    if(!run.left&&now>=run.start){run.left=true;horn();$('msg').textContent='Train departing…'}
+    covered=run.dist*p;dash(run.s*v*f,covered,run.t*u);
+    if(u>1-r&&!run.braking){run.braking=true;$('msg').textContent='Brakes on…';tone(1800,1.2,'triangle',.03)}
+    const n=covered/q.d*2400/90|0;if(n!==run.clack){run.clack=n;tone(90,.07,'square',.12)}
+    if(u===1)finish()}
+  draw(q.d?covered/q.d*2400:0);requestAnimationFrame(loop);
+}
+function size(){const r=devicePixelRatio||1;W=cv.clientWidth;cv.width=W*r;cv.height=H*r;g.setTransform(r,0,0,r,0,0)}
+$('go').onclick=start;$('next').onclick=()=>{score=mistakes=level=0;$('score').textContent=0;$('miss').textContent=0;$('stn').textContent=0;$('next').hidden=true;newTrip()};
+$('ans').onkeydown=e=>{if(e.key==='Enter'&&!$('go').disabled)start()};
+$('hint').onclick=()=>$('msg').textContent='Speed = Distance ÷ Time, Distance = Speed × Time, Time = Distance ÷ Speed';
+$('snd').onclick=()=>{sound=!sound;$('snd').textContent=sound?'Sound on':'Sound off'};
+addEventListener('resize',size);size();newTrip();requestAnimationFrame(loop);
+</script>
+</body>
+</html>
